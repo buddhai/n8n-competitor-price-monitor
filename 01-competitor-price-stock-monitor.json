@@ -1,0 +1,526 @@
+{
+  "name": "01 - Competitor Price & Stock Monitor",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "### How it works\nEvery 6 hours this workflow checks the competitor product URLs in your Google Sheet, so you hear about a price cut, a price rise or a stockout without opening the pages yourself.\n\nIt reads the `Competitors` tab, fetches each page one at a time (up to 25 per run) and extracts the price (JSON-LD, then microdata, OpenGraph, `data-` attribute, currency symbol) and the stock state (schema.org availability, then page copy such as \"sold out\" or \"품절\"). Both are compared with the last values stored in the sheet.\n\nOnly a real move, past that row's `alert_threshold_pct`, is appended to `Price History`, written back as the new baseline and posted to Slack. Nothing changed means nothing is sent.\n\nPages that block bots return `fetch_ok: false` instead of a wrong price. Prices that a page renders with JavaScript cannot be read here; those stores need a scraping API in the HTTP node.\n\n### Setup\nCreate a Google Sheet with two tabs, `Competitors` and `Price History`, using the headers from the `sheet-templates` folder. Add one row per competitor with a real product URL. Connect a Google Sheets OAuth2 credential to the three sheet nodes and replace `YOUR_GOOGLE_SHEET_ID`. Connect Slack with `chat:write` and point `Post To Slack` at your own channel, or delete that node. Set the workflow timezone, run it once by hand so every row gets a baseline, then activate it.\n\n### Customization\n`alert_threshold_pct` is per row: 1% is noise on a cheap item, 3-5% suits an expensive one. The 25-URL cap lives in `Prepare Checks`.",
+        "height": 640,
+        "width": 700,
+        "color": 1
+      },
+      "id": "7befaba0-8072-405b-8f8a-94b294101e38",
+      "name": "Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1880,
+        -180
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Load the watch list\nReads the `Competitors` tab, drops rows without a URL and caps the run at 25 URLs.",
+        "height": 200,
+        "width": 720,
+        "color": 7
+      },
+      "id": "3ff1d176-5fbb-4f6f-be29-6f8f1959c3c0",
+      "name": "Watch list",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1200,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Check one page at a time\nFetches the page, then pulls the price and stock signal out of the HTML. A blocked or empty page is reported, never guessed.",
+        "height": 300,
+        "width": 740,
+        "color": 7
+      },
+      "id": "5c9bd23f-b51f-4b56-b3fd-6a9fd86a9cdb",
+      "name": "Per-page check",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -460,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Act only on a real change\nThe threshold test. On a change it logs the move and updates the baseline, so you are not alerted twice for the same move.",
+        "height": 400,
+        "width": 680,
+        "color": 7
+      },
+      "id": "4aff1967-2f1c-473e-b563-9a0ea6b646bf",
+      "name": "Change test",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        280,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Alert\nBuilds one short Slack message and posts it. Deleting this node leaves the sheet history intact.",
+        "height": 200,
+        "width": 500,
+        "color": 7
+      },
+      "id": "8138f7c5-45d3-43ca-996a-4d8b27a90cf6",
+      "name": "Alert",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        960,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Before the first run\nReplace `YOUR_GOOGLE_SHEET_ID` in all three Google Sheets nodes and set the channel in `Post To Slack`, or the run stops at the first node.",
+        "height": 140,
+        "width": 720,
+        "color": 3
+      },
+      "id": "78647487-ad65-4a47-9921-36a5bdbb4773",
+      "name": "Setup warning",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1200,
+        780
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 6
+            }
+          ]
+        }
+      },
+      "id": "868fd586-23df-4fba-ac14-a4dba79aec79",
+      "name": "Every 6 Hours",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -1180,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Competitors",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "id": "4157a999-1e11-4c6c-945b-e415b6671b76",
+      "name": "Read Competitors",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        -940,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// One item per competitor URL to check. Rows without a URL are skipped.\nconst MAX_PER_RUN = 25;\nconst rows = items.map(i => i.json).filter(r => String(r.url || '').trim().startsWith('http'));\n\nreturn rows.slice(0, MAX_PER_RUN).map(r => ({\n  json: {\n    product_key: String(r.product_key || r.sku || r.url).trim(),\n    product: String(r.product || '').trim(),\n    competitor: String(r.competitor || '').trim(),\n    url: String(r.url).trim(),\n    my_price: r.my_price ?? '',\n    currency: String(r.currency || '').trim().toUpperCase(),\n    last_price: r.last_price ?? '',\n    last_stock: String(r.last_stock || '').trim().toLowerCase(),\n    alert_threshold_pct: Number(r.alert_threshold_pct || 1),\n    notes: String(r.notes || ''),\n  },\n}));\n"
+      },
+      "id": "9f50c118-73ce-47e3-af29-884da9f2ee8a",
+      "name": "Prepare Checks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -700,
+        640
+      ],
+      "notes": "Skips rows without a URL. Caps at 25 URLs per run.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "734a14b6-d59b-4557-92f2-76b964c89ec4",
+      "name": "One URL At A Time",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        -460,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+            },
+            {
+              "name": "Accept-Language",
+              "value": "en-US,en;q=0.9"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 25000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": true,
+              "maxRedirects": 5
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "id": "a6e96c2c-eb06-47d9-8a72-1a7540a8007d",
+      "name": "Fetch Competitor Page",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -220,
+        580
+      ],
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Pull price + stock out of a competitor product page without a paid scraping API.\nconst item = $('One URL At A Time').first().json;\nconst cur = $input.first().json;\nlet html = typeof cur.data === 'string' ? cur.data : (typeof cur.body === 'string' ? cur.body : '');\nhtml = String(html || '');\n\nif (html.length < 60) {\n  return [{\n    json: {\n      ...item, fetch_ok: false, price: null, currency: item.currency, in_stock_text: '',\n      changed: false, change_reasons: '', change_pct: '', snippet: 'Page could not be fetched (blocked, 404 or timeout).',\n    },\n  }];\n}\n\nconst toNum = (s) => {\n  if (s === null || s === undefined) return null;\n  const cleaned = String(s).replace(/[^\\d.,]/g, '').replace(/,/g, '');\n  const v = parseFloat(cleaned);\n  return isNaN(v) ? null : v;\n};\n\nlet price = null;\nlet currency = '';\n\nconst ldCur = html.match(/\"priceCurrency\"\\s*:\\s*\"([A-Z]{3})\"/);\nif (ldCur) currency = ldCur[1];\n\nconst ld = html.match(/\"(?:price|lowPrice|salePrice|highPrice)\"\\s*:\\s*\"?([0-9][0-9.,]*)\"?/i);\nif (ld) price = toNum(ld[1]);\n\nif (price === null) {\n  const micro = html.match(/itemprop=[\"']price[\"'][^>]*content=[\"']([0-9][^\"']*)[\"']/i) ||\n                html.match(/content=[\"']([0-9][^\"']*)[\"'][^>]*itemprop=[\"']price[\"']/i);\n  if (micro) price = toNum(micro[1]);\n}\n\nif (price === null) {\n  const og = html.match(/(?:og:price:amount|product:price:amount)[\"'][^>]*content=[\"']([0-9][^\"']*)[\"']/i);\n  if (og) price = toNum(og[1]);\n}\n\nif (price === null) {\n  const dataAttr = html.match(/data-(?:price|product-price|sale-price)=[\"']([0-9][^\"']*)[\"']/i);\n  if (dataAttr) price = toNum(dataAttr[1]);\n}\n\nif (price === null) {\n  const sym = html.match(/(?:[$€£₩₹¥]|USD|EUR|GBP|KRW|INR|JPY)\\s?([0-9][0-9.,]{1,11})/);\n  if (sym) price = toNum(sym[1]);\n}\n\nif (!currency) {\n  const symCur = html.match(/[$€£₩₹¥]/);\n  const map = { '$': 'USD', '€': 'EUR', '£': 'GBP', '₩': 'KRW', '₹': 'INR', '¥': 'JPY' };\n  currency = symCur ? (map[symCur[0]] || item.currency) : item.currency;\n}\n\n// Stock signal: schema.org availability first, then page copy\nconst bodyLower = html.toLowerCase();\nconst avail = html.match(/\"availability\"\\s*:\\s*\"([^\"]+)\"/i);\nlet inStock = true;\nlet stockSource = 'assumed (no signal found)';\nif (avail) {\n  const a = avail[1].split('/').pop();\n  if (/OutOfStock|SoldOut|Discontinued/i.test(a)) { inStock = false; stockSource = 'schema:' + a; }\n  else if (/InStock|LimitedAvailability|PreOrder|BackOrder/i.test(a)) { inStock = true; stockSource = 'schema:' + a; }\n} else {\n  const OOS = ['out of stock', 'sold out', 'currently unavailable', 'notify me when available',\n               '품절', 'soldout', 'temporarily unavailable', 'back in stock soon'];\n  const hit = OOS.find(k => bodyLower.includes(k));\n  if (hit) { inStock = false; stockSource = 'page copy: \"' + hit + '\"'; }\n}\nconst stockNow = inStock ? 'in' : 'out';\n\nconst prevPrice = item.last_price === '' || item.last_price === null ? null\n  : toNum(item.last_price);\nconst prevStock = String(item.last_stock || '').toLowerCase();\n\nconst threshold = Number(item.alert_threshold_pct || 1);\nconst reasons = [];\nlet changePct = '';\n\nif (price !== null && prevPrice !== null && prevPrice > 0) {\n  const diffPct = ((price - prevPrice) / prevPrice) * 100;\n  changePct = diffPct.toFixed(2);\n  if (Math.abs(diffPct) >= threshold) reasons.push((diffPct < 0 ? 'price drop ' : 'price rise ') + Math.abs(diffPct).toFixed(1) + '%');\n}\nif (prevStock && prevStock !== stockNow) reasons.push(prevStock === 'in' ? 'went out of stock' : 'back in stock');\nif (prevPrice === null && price !== null) reasons.push('baseline captured');\n\nconst snippet = (html.replace(/<script[\\s\\S]*?<\\/script>/gi, ' ')\n  .replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').match(/.{0,80}(?:[$€£₩₹¥]\\s?[0-9][0-9.,]*).{0,80}/) || [''])[0].trim();\n\nreturn [{\n  json: {\n    ...item,\n    fetch_ok: true,\n    price: price,\n    currency: currency || item.currency,\n    in_stock: inStock,\n    stock_now: stockNow,\n    stock_source: stockSource,\n    prev_price: prevPrice,\n    prev_stock: prevStock,\n    change_pct: changePct,\n    changed: reasons.length > 0,\n    change_reasons: reasons.join(', '),\n    snippet: snippet.slice(0, 220),\n  },\n}];\n"
+      },
+      "id": "c28255be-214c-47a5-a446-a96e90e5dfd9",
+      "name": "Extract Price And Stock",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        20,
+        580
+      ],
+      "notes": "Price: JSON-LD -> microdata -> OpenGraph -> data-* -> currency symbol. Stock: schema availability -> page copy.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ch1",
+              "leftValue": "={{ $json.changed }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "fdc6e763-1eb1-43d3-9f4d-3ccf9608d84a",
+      "name": "Anything Changed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        260,
+        580
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Price History",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "checked_at": "={{ $now.toISO() }}",
+            "product_key": "={{ $json.product_key }}",
+            "product": "={{ $json.product }}",
+            "competitor": "={{ $json.competitor }}",
+            "currency": "={{ $json.currency }}",
+            "old_price": "={{ $json.prev_price }}",
+            "new_price": "={{ $json.price }}",
+            "change_pct": "={{ $json.change_pct }}",
+            "old_stock": "={{ $json.prev_stock }}",
+            "new_stock": "={{ $json.stock_now }}",
+            "reasons": "={{ $json.change_reasons }}",
+            "url": "={{ $json.url }}"
+          },
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "9d837044-eb33-4ba9-bcf1-8340aa6009fa",
+      "name": "Log Price Change",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        500,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Competitors",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "product_key": "={{ $('Extract Price And Stock').first().json.product_key }}",
+            "last_price": "={{ $('Extract Price And Stock').first().json.price }}",
+            "last_stock": "={{ $('Extract Price And Stock').first().json.stock_now }}",
+            "last_checked": "={{ $now.toISO() }}",
+            "last_change": "={{ $('Extract Price And Stock').first().json.change_reasons }}"
+          },
+          "matchingColumns": [
+            "product_key"
+          ],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "6faf8212-aaba-4352-aa61-5005949d7d70",
+      "name": "Update Competitor Row",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        740,
+        460
+      ],
+      "notes": "Keeps the baseline current so you are not alerted twice for the same move.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst r = $('Extract Price And Stock').first().json;\nconst money = (v, c) => (v === null || v === undefined || v === '' ? 'n/a' : (c ? c + ' ' : '') + Number(v).toLocaleString());\nconst dir = String(r.change_reasons || '').includes('drop') ? '📉' : String(r.change_reasons || '').includes('rise') ? '📈' : '⚠️';\n\nconst lines = [\n  dir + ' *Competitor change* - ' + (r.product || r.product_key),\n  (r.competitor ? '*' + r.competitor + '*' + ' · ' : '') + (r.change_reasons || 'change detected'),\n  'price: ' + money(r.prev_price, r.currency) + ' → *' + money(r.price, r.currency) + '*' + (r.change_pct ? ' (' + r.change_pct + '%)' : ''),\n  'stock: ' + (r.prev_stock || 'unknown') + ' → ' + r.stock_now,\n  r.my_price !== '' ? 'your price: ' + money(r.my_price, r.currency) : '',\n  '',\n  '<' + r.url + '|open product page>',\n];\nif (r.snippet) lines.push('_' + r.snippet + '_');\n\nreturn [{ json: { text: lines.filter(Boolean).join('\\n') } }];\n"
+      },
+      "id": "d5071c6b-4b7a-4fc4-a577-cb0e0928cfd2",
+      "name": "Build Change Alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        980,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "ecom-alerts",
+          "mode": "name"
+        },
+        "text": "={{ $json.text }}",
+        "otherOptions": {}
+      },
+      "id": "c4744930-9236-4a38-9858-7ccf810676af",
+      "name": "Post To Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        1220,
+        460
+      ],
+      "notes": "Inside the loop: a Slack typo must not stop the remaining URL checks.",
+      "notesInFlow": false,
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Every 6 Hours": {
+      "main": [
+        [
+          {
+            "node": "Read Competitors",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Competitors": {
+      "main": [
+        [
+          {
+            "node": "Prepare Checks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Checks": {
+      "main": [
+        [
+          {
+            "node": "One URL At A Time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One URL At A Time": {
+      "main": [
+        [
+          {
+            "node": "Fetch Competitor Page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Competitor Page": {
+      "main": [
+        [
+          {
+            "node": "Extract Price And Stock",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Price And Stock": {
+      "main": [
+        [
+          {
+            "node": "Anything Changed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything Changed?": {
+      "main": [
+        [
+          {
+            "node": "Log Price Change",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "One URL At A Time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Price Change": {
+      "main": [
+        [
+          {
+            "node": "Update Competitor Row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Competitor Row": {
+      "main": [
+        [
+          {
+            "node": "Build Change Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Change Alert": {
+      "main": [
+        [
+          {
+            "node": "Post To Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post To Slack": {
+      "main": [
+        [
+          {
+            "node": "One URL At A Time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/New_York"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
